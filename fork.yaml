@@ -76,6 +76,10 @@ def:
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
             commit limits come from main.
+            The Muse Glimmer NAX kernel pin advances `mlx` from `72dffa2d` to `ce27c709`
+            (the head of Layr-Labs/mlx#73, one commit on `72dffa2d`), adding K-split
+            small-M affine NAX GEMM (`qmm_t_nax_staged_ksplit_impl`) and double-buffered
+            NVFP4 NAX GEMM / `M <= 8` peeled-prefetch QMV; `mlx-c` stays at `2ac897e3`.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"
@@ -366,6 +370,9 @@ def:
         compiled result must equal the uncompiled result, and a second call must not trace again.
         `CompileStreamKeyTests` calls one compiled function first in a CPU scope and then on the
         GPU from the same thread. The GPU call must equal GPU eager evaluation bitwise.
+        `NAXQuantizedKernelTests` covers small-M affine quantized matmul, NVFP4 quantized matmul
+        (including `M <= 8` and `K=N=2048` QMV shapes), unaligned/sliced NVFP4 offset fallbacks,
+        and `globalScale` NVFP4 parity against dequantized FP32 references.
       globs:
         - "Tests/MLXTests/*.swift"
     - title: "Fork tooling"

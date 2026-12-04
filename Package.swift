@@ -62,6 +62,7 @@ let noMetalCmlxExcludes = [
     "mlx/mlx/backend/metal/resident.cpp",
     "mlx/mlx/backend/metal/rope.cpp",
     "mlx/mlx/backend/metal/scaled_dot_product_attention.cpp",
+    "mlx/mlx/backend/metal/sealed_pipelines.cpp",
     "mlx/mlx/backend/metal/scan.cpp",
     "mlx/mlx/backend/metal/slicing.cpp",
     "mlx/mlx/backend/metal/softmax.cpp",

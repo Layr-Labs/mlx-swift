@@ -75,7 +75,10 @@ def:
             flag across wires and does the mesh `all_gather` offsets in 64 bits. The
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
-            commit limits come from main.
+            commit limits come from main. The sealed Metal pipelines change then moved `mlx` to
+            93527621, the head of Layr-Labs/mlx#74. It is Layr-Labs/mlx `main` 56e12b00 (CI
+            changes and the empty CPU reductions fix on top of 72dffa2d) plus the opt-in sealed
+            pipelines and a fork.yaml line.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"
@@ -102,7 +105,8 @@ def:
             needs a metallib built at Metal 3.2 or newer, such as the CMake full-AOT
             `mlx.metallib`. `tools/update-mlx-xcodeproj.sh` mirrors the Gemma 4 expert-QMM
             diagnostics header into `include-framework` and keeps its C-mode `MLX_API`
-            fallback.
+            fallback. The Linux builds (no Metal) also exclude the core's
+            `backend/metal/sealed_pipelines.cpp`.
           globs:
             - "Package.swift"
             - "xcode/**"
@@ -349,6 +353,24 @@ def:
           globs:
             - "Source/MLX/GPU+Metal.swift"
             - "Source/Cmlx/include/mlx/command_buffer_limits.h"
+        - title: "GPU: sealed Metal pipelines"
+          description: |
+            `GPU.setSealedPipelines(_:archives:kernelPack:)` wraps the core's
+            `mlx_metal_set_sealed_pipelines` (header `Source/Cmlx/include/mlx/sealed_pipelines.h`,
+            Layr-Labs/mlx#74). In `.enforce` mode MLX serves only GPU code that was built
+            offline: pipelines from the given Metal binary archives, generated kernel sources
+            from the precompiled metallib or the kernel pack. A miss throws, and MLX does not
+            call the Metal compiler. `.report` builds a miss as before and counts it
+            (`sealedPipelinesCounts()`, `sealedPipelinesMisses()`). Set the mode before the first
+            GPU kernel; a later call throws and changes nothing. The mode is off by default.
+            `startPipelineRecording()` / `stopPipelineRecording()` return the pipelines and
+            generated sources of a workload as JSON, for the core's
+            `scripts/sealed_pipelines.py`. `SealedPipelinesTests` checks the default, the late
+            call and a recording in the shared test process; the core runs the sealed modes in
+            their own processes.
+          globs:
+            - "Source/MLX/GPU+Metal.swift"
+            - "Source/Cmlx/include/mlx/sealed_pipelines.h"
     - title: "Tests"
       description: |
         Coverage for the new Swift surface and for the forked kernels as reached from Swift:

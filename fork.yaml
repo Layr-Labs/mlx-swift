@@ -76,10 +76,14 @@ def:
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
             commit limits come from main.
-            The Muse Glimmer NAX kernel pin advances `mlx` from `72dffa2d` to `ce27c709`
-            (the head of Layr-Labs/mlx#73, one commit on `72dffa2d`), adding K-split
-            small-M affine NAX GEMM (`qmm_t_nax_staged_ksplit_impl`) and double-buffered
-            NVFP4 NAX GEMM / `M <= 8` peeled-prefetch QMV; `mlx-c` stays at `2ac897e3`.
+            The Muse Glimmer NAX kernel pin advances `mlx` from `72dffa2d` to `979ad5da`
+            (the head of Layr-Labs/mlx#73, two commits on `72dffa2d`), adding K-split
+            small-M affine NAX GEMM (`qmm_t_nax_staged_ksplit_impl`, gated by Metal
+            function constant `use_ksplit` via `MLX_NAX_KSPLIT` and disabled under
+            `MLX_QMV_BATCH_INVARIANT=1`), double-buffered NVFP4 NAX GEMM (`fp_qmm_t_nax`),
+            vectorized NVFP4 loader paths (`fp_gather_qmm_t_nax`, `fp_gather_qmm_rhs_nax`,
+            and 16-bit `fp_qmm_n_nax`), and `6 <= M <= 8` peeled-prefetch QMV; `mlx-c`
+            stays at `2ac897e3`. `include-framework/mlx-utils.h` adds `env::nax_ksplit()`.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"
@@ -370,9 +374,13 @@ def:
         compiled result must equal the uncompiled result, and a second call must not trace again.
         `CompileStreamKeyTests` calls one compiled function first in a CPU scope and then on the
         GPU from the same thread. The GPU call must equal GPU eager evaluation bitwise.
-        `NAXQuantizedKernelTests` covers small-M affine quantized matmul, NVFP4 quantized matmul
-        (including `M <= 8` and `K=N=2048` QMV shapes), unaligned/sliced NVFP4 offset fallbacks,
-        and `globalScale` NVFP4 parity against dequantized FP32 references.
+        `NAXQuantizedKernelTests` covers M5-routed affine K-split (`N=K=2048` split-K
+        `M=8..16` and `N=K=4160` direct staged `M=13..16`, plus bitwise parity when
+        `MLX_NAX_KSPLIT=0` or `MLX_QMV_BATCH_INVARIANT=1`), unbatched (`M=512, N=1024`)
+        and batched (`B=2, M=64, N in {128, 96}`) double-buffered NVFP4 GEMM, `6 <= M <= 8`
+        peeled `fp_qmv_nax`, NVFP4 MoE gather (`fp_gather_qmm_t_nax`,
+        `fp_gather_qmm_rhs_nax`), genuinely misaligned 4B/1B offset fallback bitwise parity,
+        and `globalScale` NVFP4 GEMM parity against dequantized FP32 references.
       globs:
         - "Tests/MLXTests/*.swift"
     - title: "Fork tooling"

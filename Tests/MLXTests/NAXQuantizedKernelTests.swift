@@ -64,9 +64,9 @@ class NAXQuantizedKernelTests: XCTestCase {
     func testAffineKSplitSplitKAndDirectStagedRoutes() {
         let ksplitEnv = ProcessInfo.processInfo.environment["MLX_NAX_KSPLIT"]
         let invariantEnv = ProcessInfo.processInfo.environment["MLX_QMV_BATCH_INVARIANT"]
-        let ksplitDisabled =
-            (ksplitEnv.flatMap(Int.init) == 0)
-            || (invariantEnv.flatMap(Int.init).map { $0 != 0 } ?? false)
+        let ksplitEnabled = ksplitEnv.flatMap(Int.init).map { $0 != 0 } ?? false
+        let invariantEnabled = invariantEnv.flatMap(Int.init).map { $0 != 0 } ?? false
+        let ksplitDisabled = !ksplitEnabled || invariantEnabled
 
         // Route 1: split-K NAX staged (M in 8..16, N=K=2048, biases present).
         // Route 2: direct qmm_nax staged (M in 13..16, N=K=4160 = 65*64 so
@@ -129,7 +129,7 @@ class NAXQuantizedKernelTests: XCTestCase {
                     }
                     assertEqual(actual.asType(.float32), expected, rtol: tol, atol: tol)
 
-                    // When K-split is disabled (MLX_NAX_KSPLIT=0 or
+                    // When K-split is disabled (default MLX_NAX_KSPLIT=0, or
                     // MLX_QMV_BATCH_INVARIANT=1), the direct staged route
                     // (N=K=4160, M >= 13) uses the identical unsplit staged
                     // kernel for M <= 16 and M = 17, so prefix rows match

@@ -423,3 +423,100 @@ extension GPU {
         return try body()
     }
 }
+
+extension GPU {
+    /// Sealed Metal pipelines: MLX serves only GPU code that was built offline and shipped.
+    ///
+    /// - ``off``: the default. MLX builds GPU code at run time as needed.
+    /// - ``report``: MLX uses the shipped GPU code. A miss builds the code at run time and is
+    ///   counted (``sealedPipelinesCounts()``, ``sealedPipelinesMisses()``).
+    /// - ``enforce``: MLX uses only the shipped GPU code. A miss is an error that says
+    ///   "Runtime Metal compilation is refused".
+    ///
+    /// In ``report`` and ``enforce``, `compile` runs functions unfused and MLX uses the non-NAX
+    /// kernels.
+    public enum SealedPipelinesMode: Int32, Sendable {
+        case off = 0
+        case report = 1
+        case enforce = 2
+    }
+
+    /// Counts of sealed pipeline lookups since the process started. A library hit is a
+    /// generated kernel source found in the precompiled metallib or in the kernel pack.
+    public struct SealedPipelinesCounts: Sendable, Equatable {
+        public var archiveHits: UInt64
+        public var archiveMisses: UInt64
+        public var libraryHits: UInt64
+        public var libraryMisses: UInt64
+    }
+
+    /// The error of ``setSealedPipelines(_:archives:kernelPack:)``.
+    public struct SealedPipelinesError: Error, CustomStringConvertible, Sendable {
+        public let description: String
+    }
+
+    /// Sets the sealed pipeline mode, the Metal binary archives and the kernel pack (`nil` for
+    /// none). Call it before the first GPU kernel: a later call throws and changes nothing.
+    /// The files are read when the call is made.
+    public static func setSealedPipelines(
+        _ mode: SealedPipelinesMode, archives: [String], kernelPack: String? = nil
+    ) throws {
+        var error = [CChar](repeating: 0, count: 1024)
+        let cArchives = archives.map { strdup($0) }
+        defer { cArchives.forEach { free($0) } }
+        let rc = cArchives.withUnsafeBufferPointer { buffer in
+            buffer.withMemoryRebound(to: UnsafePointer<CChar>?.self) { paths in
+                if let kernelPack {
+                    return kernelPack.withCString { pack in
+                        mlx_metal_set_sealed_pipelines(
+                            mode.rawValue, paths.baseAddress, paths.count, pack, &error,
+                            error.count)
+                    }
+                }
+                return mlx_metal_set_sealed_pipelines(
+                    mode.rawValue, paths.baseAddress, paths.count, nil, &error, error.count)
+            }
+        }
+        if rc != 0 {
+            throw SealedPipelinesError(description: String(cString: error))
+        }
+    }
+
+    /// The current sealed pipeline mode.
+    public static var sealedPipelinesMode: SealedPipelinesMode {
+        SealedPipelinesMode(rawValue: mlx_metal_sealed_pipelines_mode()) ?? .off
+    }
+
+    /// Counts of sealed pipeline hits and misses since the process started.
+    public static func sealedPipelinesCounts() -> SealedPipelinesCounts {
+        var counts = mlx_metal_sealed_pipelines_counts()
+        mlx_metal_get_sealed_pipelines_counts(&counts)
+        return SealedPipelinesCounts(
+            archiveHits: counts.archive_hits, archiveMisses: counts.archive_misses,
+            libraryHits: counts.library_hits, libraryMisses: counts.library_misses)
+    }
+
+    /// The sealed pipeline misses (at most 1024), one for each pipeline, function or generated
+    /// library that was not in the shipped GPU code.
+    public static func sealedPipelinesMisses() -> [String] {
+        guard let text = mlx_metal_sealed_pipelines_misses() else { return [] }
+        defer { free(text) }
+        return String(cString: text).split(separator: "\n").map(String.init)
+    }
+
+    /// Starts to record the pipelines (function and constant values) and the generated kernel
+    /// sources that the GPU builds. Start it before the first GPU kernel, in ``report`` mode, to
+    /// record a whole workload with the kernels that ``enforce`` mode selects.
+    public static func startPipelineRecording() {
+        mlx_metal_start_pipeline_recording()
+    }
+
+    /// Stops the recording and returns it as JSON (schema "mlx-metal-pipelines/1"), or `nil`
+    /// on error. `scripts/sealed_pipelines.py` in the `mlx` core builds the shipped GPU code
+    /// from recordings.
+    public static func stopPipelineRecording() -> String? {
+        guard let text = mlx_metal_stop_pipeline_recording() else { return nil }
+        defer { free(text) }
+        return String(cString: text)
+    }
+}

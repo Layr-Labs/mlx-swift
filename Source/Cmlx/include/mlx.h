@@ -3,4 +3,5 @@
 #include "mlx/c/linalg.h"
 #include "mlx/c/fast.h"
 #include "mlx/command_buffer_limits.h"
+#include "mlx/sealed_pipelines.h"
 #include "mlx/gemma4_expert_qmm.h"

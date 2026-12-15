@@ -338,15 +338,17 @@ template <
     const constant int& in_stride_segment_axis [[buffer(5)]],
     const constant int& out_stride_segment_axis [[buffer(6)]],
     uint3 tid [[threadgroup_position_in_grid]],
-    uint3 lid [[thread_position_in_threadgroup]]) {
+    uint3 lid [[thread_position_in_threadgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using sort_kernel =
       KernelMergeSort<T, U, ARG_SORT, BLOCK_THREADS, N_PER_THREAD>;
   using ValT = typename sort_kernel::ValT;
   using IdxT = typename sort_kernel::IdxT;
 
   if (ARG_SORT) {
-    threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
-    threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
+    alignas(16) threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
+    alignas(16) threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
     sort_kernel::block_sort(
         inp,
         out,
@@ -359,8 +361,10 @@ template <
         tgp_idxs,
         tid,
         lid);
+    clear_threadgroup_memory(
+        lidx, lsize.x * lsize.y * lsize.z, tgp_vals, tgp_idxs);
   } else {
-    threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
+    alignas(16) threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
     sort_kernel::block_sort(
         inp,
         out,
@@ -373,6 +377,7 @@ template <
         nullptr,
         tid,
         lid);
+    clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, tgp_vals);
   }
 }
 
@@ -395,7 +400,9 @@ template <
     const constant int64_t* in_nc_strides [[buffer(7)]],
     const constant int64_t* out_nc_strides [[buffer(8)]],
     uint3 tid [[threadgroup_position_in_grid]],
-    uint3 lid [[thread_position_in_threadgroup]]) {
+    uint3 lid [[thread_position_in_threadgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using sort_kernel =
       KernelMergeSort<T, U, ARG_SORT, BLOCK_THREADS, N_PER_THREAD>;
   using ValT = typename sort_kernel::ValT;
@@ -410,8 +417,8 @@ template <
   out += out_block_idx;
 
   if (ARG_SORT) {
-    threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
-    threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
+    alignas(16) threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
+    alignas(16) threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
     sort_kernel::block_sort(
         inp,
         out,
@@ -424,8 +431,10 @@ template <
         tgp_idxs,
         tid,
         lid);
+    clear_threadgroup_memory(
+        lidx, lsize.x * lsize.y * lsize.z, tgp_vals, tgp_idxs);
   } else {
-    threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
+    alignas(16) threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
     sort_kernel::block_sort(
         inp,
         out,
@@ -438,6 +447,7 @@ template <
         nullptr,
         tid,
         lid);
+    clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, tgp_vals);
   }
 }
 
@@ -540,7 +550,9 @@ template <
     const constant int* nc_shape [[buffer(6)]],
     const constant int64_t* nc_strides [[buffer(7)]],
     uint3 tid [[threadgroup_position_in_grid]],
-    uint3 lid [[thread_position_in_threadgroup]]) {
+    uint3 lid [[thread_position_in_threadgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using sort_kernel = KernelMultiBlockMergeSort<
       ValT,
       IdxT,
@@ -554,8 +566,8 @@ template <
   out_vals += tid.y * size_sorted_axis;
   out_idxs += tid.y * size_sorted_axis;
 
-  threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
-  threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
+  alignas(16) threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
+  alignas(16) threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
 
   sort_kernel::block_sort(
       inp,
@@ -567,6 +579,8 @@ template <
       tgp_idxs,
       tid,
       lid);
+  clear_threadgroup_memory(
+      lidx, lsize.x * lsize.y * lsize.z, tgp_vals, tgp_idxs);
 }
 
 template <
@@ -639,7 +653,9 @@ mb_block_merge(
     const constant int& merge_tiles [[buffer(6)]],
     const constant int& num_tiles [[buffer(7)]],
     uint3 tid [[threadgroup_position_in_grid]],
-    uint3 lid [[thread_position_in_threadgroup]]) {
+    uint3 lid [[thread_position_in_threadgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using sort_kernel = KernelMultiBlockMergeSort<
       ValT,
       IdxT,
@@ -694,8 +710,8 @@ mb_block_merge(
   }
 
   // Write to shared memory
-  threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
-  threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
+  alignas(16) threadgroup ValT tgp_vals[sort_kernel::N_PER_BLOCK];
+  alignas(16) threadgroup IdxT tgp_idxs[sort_kernel::N_PER_BLOCK];
   threadgroup_barrier(mem_flags::mem_threadgroup);
   for (int i = 0; i < N_PER_THREAD; i++) {
     int idx = BLOCK_THREADS * i + lid.x;
@@ -745,6 +761,8 @@ mb_block_merge(
       dev_idxs_out[idx] = tgp_idxs[i];
     }
   }
+  clear_threadgroup_memory(
+      lidx, lsize.x * lsize.y * lsize.z, tgp_vals, tgp_idxs);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

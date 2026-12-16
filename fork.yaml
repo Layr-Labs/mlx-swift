@@ -75,7 +75,9 @@ def:
             flag across wires and does the mesh `all_gather` offsets in 64 bits. The
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
-            commit limits come from main.
+            commit limits come from main. The `mlx` pin is now c3214646, the head of
+            Layr-Labs/mlx#76 on 72dffa2d: each non-NAX kernel zeroes its threadgroup arrays
+            before the threadgroup exits.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"
@@ -132,7 +134,8 @@ def:
         bounds fixes; NAX matches the core's reverted inactive-group optimization.
         All four quantized loaders have distinct symbols to prevent AOT linkage
         from mixing incompatible affine/FP or legacy/NAX implementations.
-        No hand edits; the corresponding dispatch mirrors
+        Non-NAX kernels zero their threadgroup arrays with `clear_threadgroup_memory`
+        (`utils.h`) before the threadgroup exits. No hand edits; the corresponding dispatch mirrors
         (`quantized.cpp`, `steel_*.cpp`) are regenerated alongside.
         SortedGatherQuantizedTailTests checks exact expert projections, partial
         reduction/output tiles, packing widths and NaN rows across quantization modes.

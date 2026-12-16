@@ -51,7 +51,9 @@ template <
     uint simd_lane_id [[thread_index_in_simdgroup]],
     uint simd_group_id [[simdgroup_index_in_threadgroup]],
     uint3 tid [[threadgroup_position_in_grid]],
-    uint3 lid [[thread_position_in_threadgroup]]) { // clang-format on
+    uint3 lid [[thread_position_in_threadgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) { // clang-format on
   // Pacifying compiler
   (void)lid;
 
@@ -78,7 +80,7 @@ template <
       ((tid.x) & ((1 << params->swizzle_log) - 1));
   const int tid_x = (tid.x) >> params->swizzle_log;
 
-  // Exit early if out of bounds
+  // The whole threadgroup returns here, before it uses threadgroup memory.
   if (params->tiles_n <= tid_x || params->tiles_m <= tid_y) {
     return;
   }
@@ -110,8 +112,8 @@ template <
   D += params->batch_stride_d * tid.z;
 
   // Prepare threadgroup memory
-  threadgroup T As[gemm_kernel::tgp_mem_size_a];
-  threadgroup T Bs[gemm_kernel::tgp_mem_size_b];
+  alignas(16) threadgroup T As[gemm_kernel::tgp_mem_size_a];
+  alignas(16) threadgroup T Bs[gemm_kernel::tgp_mem_size_b];
 
   threadgroup_barrier(mem_flags::mem_none);
 
@@ -214,7 +216,7 @@ template <
     }
 
     // Store results to device memory
-    return mma_op.store_result(D, params->ldd);
+    mma_op.store_result(D, params->ldd);
 
   }
   ///////////////////////////////////////////////////////////////////////////////
@@ -248,7 +250,7 @@ template <
       }
 
       // Store results to device memory
-      return mma_op.store_result(D, params->ldd);
+      mma_op.store_result(D, params->ldd);
 
     } else if (align_N || tgp_bn == BN) {
       gemm_kernel::gemm_loop(
@@ -283,7 +285,7 @@ template <
       }
 
       // Store results to device memory
-      return mma_op.store_result_safe(D, params->ldd, short2(tgp_bn, tgp_bm));
+      mma_op.store_result_safe(D, params->ldd, short2(tgp_bn, tgp_bm));
 
     } else if (align_M || tgp_bm == BM) {
       gemm_kernel::gemm_loop(
@@ -318,7 +320,7 @@ template <
       }
 
       // Store results to device memory
-      return mma_op.store_result_safe(D, params->ldd, short2(tgp_bn, tgp_bm));
+      mma_op.store_result_safe(D, params->ldd, short2(tgp_bn, tgp_bm));
 
     } else {
       gemm_kernel::gemm_loop(
@@ -353,9 +355,10 @@ template <
       }
 
       // Store results to device memory
-      return mma_op.store_result_safe(D, params->ldd, short2(tgp_bn, tgp_bm));
+      mma_op.store_result_safe(D, params->ldd, short2(tgp_bn, tgp_bm));
     }
   }
+  clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, As, Bs);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

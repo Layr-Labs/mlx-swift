@@ -75,9 +75,9 @@ def:
             flag across wires and does the mesh `all_gather` offsets in 64 bits. The
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
-            commit limits come from main. The `mlx` pin is now 1f721d78, the head of
-            Layr-Labs/mlx#76 on 72dffa2d: each non-NAX kernel zeroes its threadgroup arrays
-            before the threadgroup exits.
+            commit limits come from main. The `mlx` pin is now 38647743, which merges the heads of
+            Layr-Labs/mlx#76 (c3214646) and #75 (4798c4aa) on 72dffa2d: each non-NAX kernel
+            zeroes its threadgroup arrays before the threadgroup exits.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"

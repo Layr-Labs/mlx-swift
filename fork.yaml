@@ -181,6 +181,22 @@ def:
             - "Source/MLX/EvalProbe.swift"
             - "Source/MLX/Transforms+Eval.swift"
             - "Tests/MLXTests/NativeEvaluationSerializationTests.swift"
+        - title: "Weight file sources for safetensors loads"
+          description: |
+            `WeightFileSources` holds one process-wide opener. `loadArrays(url:)`,
+            `loadArraysAndMetadata(url:)`, their progress forms and `loadArrays(urls:)` ask it
+            for each `safetensors` file: a returned `WeightFileSource` is read in place of the
+            file (header and every lazily evaluated tensor, through `mlx_io_reader`), `nil`
+            reads the file as before, and a thrown error fails the load. A source's read error
+            fails the evaluation that needed the bytes and names the failure in the reader's
+            error. The opener is process-wide rather than task-local because model loaders
+            evaluate on dispatch threads. A serving process uses it to check every weight read
+            against digests measured when the files were verified; readers that open weight
+            files directly can read through `WeightFileSources.source(for:)` too.
+          globs:
+            - "Source/MLX/WeightFileSource.swift"
+            - "Source/MLX/IO.swift"
+            - "Tests/MLXTests/WeightFileSourceTests.swift"
         - title: "MLXArray: share an array without a graph node"
           description: |
             `MLXArray.sharingArray()` returns a new `MLXArray` object for the same array

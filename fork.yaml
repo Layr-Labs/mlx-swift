@@ -326,6 +326,25 @@ def:
             `TransformerDecoderLayerTests` covers it.
           globs:
             - "Source/MLXNN/Transformer.swift"
+        - title: "GPU: default library from caller-owned bytes"
+          description: |
+            `GPU.setDefaultLibrary(_:)` wraps the core's `mlx_metal_set_metallib_data` (header
+            `Source/Cmlx/include/mlx/metallib_data.h`, C++ declaration mirrored in
+            `include-framework/mlx-backend-metal-metal.h`): MLX creates the default library
+            from the given bytes with `newLibraryWithData:error:`, not from a file, so a caller
+            that hashes the bytes knows what Metal loaded. The wrapper takes an immutable copy
+            and keeps it until Metal no longer uses it. It must be called once, before the
+            first GPU operation; the bytes have priority over every metallib file, and if
+            Metal refuses them MLX does not load a file. The `mlx` pin is 4798c4aa, the head of
+            Layr-Labs/mlx#75 (on 72dffa2d), which adds that call. `MetallibDataTests` covers a late call
+            and empty bytes in-process; `MetallibDataFreshProcessTests` (one fresh process per
+            case, run by its own CI step) covers bytes that Metal loads and bytes that Metal
+            refuses.
+          globs:
+            - "Source/MLX/GPU+Metal.swift"
+            - "Source/Cmlx/include/mlx/metallib_data.h"
+            - "Source/Cmlx/include/mlx.h"
+            - "Source/Cmlx/include-framework/mlx-backend-metal-metal.h"
         - title: "GPU: thread-scoped command-buffer commit limits"
           description: |
             `GPU.withCommandBufferLimits(_:_:)` (with `GPU.CommandBufferLimits`) wraps the fork's

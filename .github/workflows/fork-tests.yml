@@ -297,6 +297,25 @@ jobs:
             exit 1
           fi
 
+      - name: Run the default library tests in fresh processes
+        # MLX loads its default library once in each process, so each case runs in its own process.
+        if: steps.plan.outputs.isolated == 'true'
+        run: |
+          set -o pipefail
+          for pair in bytes:Bytes refused:Refused; do
+            name="${pair%%:*}"
+            test="MetallibDataFreshProcessTests/testFreshProcess${pair##*:}"
+            log="$RESULTS/metallib-$name.log"
+            MLX_TEST_METALLIB_DATA="$name" swift test --skip-build --enable-code-coverage --disable-swift-testing \
+              --filter "$test" 2>&1 | tee "$log"
+            cp "$BIN/codecov/default.profdata" "$RESULTS/metallib-$name.profdata"
+            if ! grep -Eq "^Test Case '.*MetallibDataFreshProcessTests testFreshProcess${pair##*:}]' passed \(" "$log" ||
+               grep -Eq "^Test Case '.*' (failed|skipped) \(" "$log"; then
+              echo "::error::The fresh-process default library case $name must execute and pass without skips."
+              exit 1
+            fi
+          done
+
       - name: Run the multi-process distributed tests
         # Each ring class forms one group per process, so each class runs in its own xctest process.
         # The harness starts the other ranks again from the same test bundle.

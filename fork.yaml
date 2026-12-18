@@ -76,8 +76,8 @@ def:
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
             commit limits come from main. The `mlx` pin is now 38647743, which merges the heads of
-            Layr-Labs/mlx#76 (c3214646) and #75 (4798c4aa) on 72dffa2d: each non-NAX kernel
-            zeroes its threadgroup arrays before the threadgroup exits.
+            Layr-Labs/mlx#75 (4798c4aa) and #76 (c3214646) on 72dffa2d. With #76, each non-NAX
+            kernel zeroes its threadgroup arrays before the threadgroup exits.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"
@@ -351,7 +351,7 @@ def:
             that hashes the bytes knows what Metal loaded. The wrapper takes an immutable copy
             and keeps it until Metal no longer uses it. It must be called once, before the
             first GPU operation; the bytes have priority over every metallib file, and if
-            Metal refuses them MLX does not load a file. The `mlx` pin is 4798c4aa, the head of
+            Metal refuses them MLX does not load a file. The `mlx` pin contains 4798c4aa, the head of
             Layr-Labs/mlx#75 (on 72dffa2d), which adds that call. `MetallibDataTests` covers a late call
             and empty bytes in-process; `MetallibDataFreshProcessTests` (one fresh process per
             case, run by its own CI step) covers bytes that Metal loads and bytes that Metal

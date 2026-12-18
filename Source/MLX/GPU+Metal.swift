@@ -363,6 +363,42 @@ public enum GPU {
 }
 
 extension GPU {
+    /// The error of ``setDefaultLibrary(_:)``.
+    public struct DefaultLibraryError: Error, CustomStringConvertible, Sendable {
+        public let description: String
+    }
+
+    /// Makes MLX create its default Metal library (`mlx.metallib`) from `library`, not from a
+    /// file. Metal gets the bytes of `library`, not a copy, so a file that changes later cannot
+    /// change the kernels. MLX keeps `library` until Metal no longer uses it (a mutable value is
+    /// copied first). Do not change the memory behind an immutable `library` after the call.
+    ///
+    /// Call it once, before the first GPU operation: a later or second call throws and changes
+    /// nothing. The bytes have priority over every file. If Metal refuses them, MLX loads no
+    /// file and the GPU device does not open (a Swift GPU stream then stops the process).
+    public static func setDefaultLibrary(_ library: NSData) throws {
+        // `copy()` of an immutable NSData returns the same object.
+        guard let owned = library.copy() as? NSData else {
+            throw DefaultLibraryError(description: "The library bytes cannot be copied.")
+        }
+        var error = [CChar](repeating: 0, count: 1024)
+        // MLX releases this reference once, also when the call fails.
+        let context = Unmanaged.passRetained(owned).toOpaque()
+        let rc = mlx_metal_set_metallib_data(
+            owned.bytes, owned.length,
+            { context in
+                guard let context else { return }
+                Unmanaged<NSData>.fromOpaque(context).release()
+            },
+            context, &error, error.count)
+        if rc != 0 {
+            throw DefaultLibraryError(
+                description: error.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
+        }
+    }
+}
+
+extension GPU {
     /// Metal command-buffer commit limits: a buffer is committed once it holds
     /// more than `operations` operations or more than `megabytes` of distinct
     /// inputs and outputs (weights included). Zero or a negative value selects

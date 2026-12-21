@@ -75,7 +75,9 @@ def:
             flag across wires and does the mesh `all_gather` offsets in 64 bits. The
             page-backed footprint change is
             reverted, as on the single-Mac stack, and the thread-scoped command-buffer
-            commit limits come from main.
+            commit limits come from main. The `mlx` pin is now 38647743, which merges the heads of
+            Layr-Labs/mlx#75 (4798c4aa) and #76 (c3214646) on 72dffa2d. With #76, each non-NAX
+            kernel zeroes its threadgroup arrays before the threadgroup exits.
           globs:
             - ".gitmodules"
             - "Source/Cmlx/mlx"
@@ -132,7 +134,8 @@ def:
         bounds fixes; NAX matches the core's reverted inactive-group optimization.
         All four quantized loaders have distinct symbols to prevent AOT linkage
         from mixing incompatible affine/FP or legacy/NAX implementations.
-        No hand edits; the corresponding dispatch mirrors
+        Non-NAX kernels zero their threadgroup arrays with `clear_threadgroup_memory`
+        (`utils.h`) before the threadgroup exits. No hand edits; the corresponding dispatch mirrors
         (`quantized.cpp`, `steel_*.cpp`) are regenerated alongside.
         SortedGatherQuantizedTailTests checks exact expert projections, partial
         reduction/output tiles, packing widths and NaN rows across quantization modes.
@@ -178,6 +181,25 @@ def:
             - "Source/MLX/EvalProbe.swift"
             - "Source/MLX/Transforms+Eval.swift"
             - "Tests/MLXTests/NativeEvaluationSerializationTests.swift"
+        - title: "Weight file sources for safetensors loads"
+          description: |
+            `WeightFileSources` holds one process-wide opener. `loadArrays(url:)`,
+            `loadArraysAndMetadata(url:)`, their progress forms and `loadArrays(urls:)` ask it
+            for each `safetensors` file: a returned `WeightFileSource` is read in place of the
+            file (header and every lazily evaluated tensor, through `mlx_io_reader`), `nil`
+            reads the file as before, and a thrown error fails the load. A source's read error
+            fails the evaluation that needed the bytes and names the failure in the reader's
+            error. The opener is process-wide rather than task-local because model loaders
+            evaluate on dispatch threads. A serving process uses it to check every weight read
+            against digests measured when the files were verified; readers that open weight
+            files directly can read through `WeightFileSources.source(for:)` too.
+            `loadArraysAndMetadata(source:url:)` reads a source the caller has already chosen,
+            without asking the opener or opening the file, so a loader that picked a file's
+            verified bytes reads exactly those.
+          globs:
+            - "Source/MLX/WeightFileSource.swift"
+            - "Source/MLX/IO.swift"
+            - "Tests/MLXTests/WeightFileSourceTests.swift"
         - title: "MLXArray: share an array without a graph node"
           description: |
             `MLXArray.sharingArray()` returns a new `MLXArray` object for the same array
@@ -323,6 +345,25 @@ def:
             `TransformerDecoderLayerTests` covers it.
           globs:
             - "Source/MLXNN/Transformer.swift"
+        - title: "GPU: default library from caller-owned bytes"
+          description: |
+            `GPU.setDefaultLibrary(_:)` wraps the core's `mlx_metal_set_metallib_data` (header
+            `Source/Cmlx/include/mlx/metallib_data.h`, C++ declaration mirrored in
+            `include-framework/mlx-backend-metal-metal.h`): MLX creates the default library
+            from the given bytes with `newLibraryWithData:error:`, not from a file, so a caller
+            that hashes the bytes knows what Metal loaded. The wrapper takes an immutable copy
+            and keeps it until Metal no longer uses it. It must be called once, before the
+            first GPU operation; the bytes have priority over every metallib file, and if
+            Metal refuses them MLX does not load a file. The `mlx` pin contains 4798c4aa, the head of
+            Layr-Labs/mlx#75 (on 72dffa2d), which adds that call. `MetallibDataTests` covers a late call
+            and empty bytes in-process; `MetallibDataFreshProcessTests` (one fresh process per
+            case, run by its own CI step) covers bytes that Metal loads and bytes that Metal
+            refuses.
+          globs:
+            - "Source/MLX/GPU+Metal.swift"
+            - "Source/Cmlx/include/mlx/metallib_data.h"
+            - "Source/Cmlx/include/mlx.h"
+            - "Source/Cmlx/include-framework/mlx-backend-metal-metal.h"
         - title: "GPU: thread-scoped command-buffer commit limits"
           description: |
             `GPU.withCommandBufferLimits(_:_:)` (with `GPU.CommandBufferLimits`) wraps the fork's

@@ -11,7 +11,8 @@ verify: Reads the plans and the logs of all shards. Fails when the shards
 Units of work:
 - Each XCTest class is one unit.
 - A "Class/method" key in "seconds" makes that method its own unit.
-- The isolated classes (fresh-process cap test and ring tests) are one unit.
+- The isolated classes (fresh-process cap and default library tests, ring tests)
+  are one unit.
   Their tests run in their own processes with their own environment.
 - All Swift Testing tests are one unit. They run in parallel in one process.
 The planner gives each unit, longest first, to the shard with the least work.
@@ -244,6 +245,7 @@ def verify(args):
         logs = [("xctest.log", "xctest")] if shard["xctest"] else []
         if shard["isolated"]:
             logs.append(("cap.log", "xctest"))
+            logs += [(name, "xctest") for name in sorted(os.listdir(folder)) if name.startswith("metallib-") and name.endswith(".log")]
             logs += [(name, "ring") for name in sorted(os.listdir(folder)) if name.startswith("ring-")]
         for name, kind in logs:
             path = os.path.join(folder, name)

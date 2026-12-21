@@ -183,6 +183,23 @@ func newWeightFileSourceReader(
     return mlx_io_reader_new(Unmanaged.passRetained(state).toOpaque(), newWeightFileSourceVTable())
 }
 
+/// Load dictionary of ``MLXArray`` and metadata `[String:String]` from the `safetensors`
+/// bytes of `source`, which stands for the file at `url`.
+///
+/// The header and every lazily evaluated tensor are read through `source`. The installed
+/// ``WeightFileSources`` opener is not asked and the file at `url` is never opened: a loader
+/// that has already chosen the source of a file, for example the verified bytes of a model
+/// snapshot, reads exactly that source. `url` names the file in errors and progress.
+///
+/// - Note: when a scoped progress handler is installed with
+/// ``withLoadProgressHandler(_:_:)-3ghip`` this reports byte progress to it.
+public func loadArraysAndMetadata(
+    source: any WeightFileSource, url: URL, stream: StreamOrDevice = .cpu
+) throws -> ([String: MLXArray], [String: String]) {
+    try loadSafetensors(
+        source: source, url: url, stream: stream, progressHandler: LoadProgressHandler.current)
+}
+
 /// Loads `safetensors` arrays and metadata through `source`.
 func loadSafetensors(
     source: any WeightFileSource, url: URL, stream: StreamOrDevice,

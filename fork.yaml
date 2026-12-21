@@ -193,6 +193,9 @@ def:
             evaluate on dispatch threads. A serving process uses it to check every weight read
             against digests measured when the files were verified; readers that open weight
             files directly can read through `WeightFileSources.source(for:)` too.
+            `loadArraysAndMetadata(source:url:)` reads a source the caller has already chosen,
+            without asking the opener or opening the file, so a loader that picked a file's
+            verified bytes reads exactly those.
           globs:
             - "Source/MLX/WeightFileSource.swift"
             - "Source/MLX/IO.swift"

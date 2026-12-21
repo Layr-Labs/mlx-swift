@@ -140,6 +140,22 @@ final class WeightFileSourceTests: XCTestCase {
         XCTAssertThrowsError(try loadArrays(url: url)) { XCTAssertTrue($0 is Refused) }
     }
 
+    func testAGivenSourceIsReadWithoutTheOpenerOrTheFile() throws {
+        let (url, source) = try fileAndSource()
+        let asked = LockedCount()
+        WeightFileSources.setOpener { _ in
+            asked.increment()
+            throw Refused()
+        }
+        try FileManager.default.removeItem(at: url)
+
+        let (arrays, _) = try loadArraysAndMetadata(source: source, url: url)
+        eval(Array(arrays.values))
+        assertFromSource(arrays)
+        XCTAssertTrue(source.reads.contains { $0.lowerBound > 8 && $0.count == 64 * 4 })
+        XCTAssertEqual(asked.value, 0)
+    }
+
     func testWithoutASourceTheFileIsRead() throws {
         let (url, source) = try fileAndSource()
         WeightFileSources.setOpener { _ in nil }
@@ -149,6 +165,13 @@ final class WeightFileSourceTests: XCTestCase {
         WeightFileSources.setOpener(nil)
         XCTAssertTrue(try loadArrays(url: url)["a"]!.arrayEqual(MLXArray(Int32(0) ..< 64)).item())
         XCTAssertTrue(source.reads.isEmpty)
+    }
+
+    private final class LockedCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func increment() { lock.withLock { count += 1 } }
     }
 
     private final class LockedProgress: @unchecked Sendable {

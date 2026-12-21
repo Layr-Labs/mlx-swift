@@ -16,7 +16,7 @@ cp Source/Cmlx/mlx-c/mlx/c/*.h Source/Cmlx/include-framework
 
 # rewrite paths
 for x in Source/Cmlx/include-framework/*.h ; do \
-    sed -i .tmp -e 's:"mlx/c/:<Cmlx/mlx-c-:g' -e 's:#include ":#include <Cmlx/mlx-c-:g' -e 's:.h":.h>:g' $x
+    sed -i .tmp -e 's:"mlx/c/:<Cmlx/mlx-c-:g' -e 's:#include ":#include <Cmlx/mlx-c-:g' -e 's:\.h":.h>:g' $x
 done;
 rm Source/Cmlx/include-framework/*.tmp
 
@@ -38,7 +38,7 @@ EOF
 x=backend/common/gemma4_expert_qmm.h
 h=mlx-`echo $x | tr / -`
 d=Source/Cmlx/include-framework/$h
-cat Source/Cmlx/mlx/mlx/$x | sed -e 's:backend/:backend-:g' -e 's:cuda/:cuda-:g' -e 's:gpu/:gpu-:g' -e 's:metal/:metal-:g' -e 's:distributed/:distributed-:g' -e 's:types/:types-:' -e 's:io/:io-:' -e 's:common/:common-:' -e 's:cpu/:cpu-:' -e 's:#include "mlx/:#include <Cmlx/mlx-:g' -e 's:#include ":#include <Cmlx/mlx-:g' -e 's:.h":.h>:g' -e 's:Metal/Metal.hpp:Cmlx/Metal.hpp:g' > $d
+cat Source/Cmlx/mlx/mlx/$x | sed -e 's:backend/:backend-:g' -e 's:cuda/:cuda-:g' -e 's:gpu/:gpu-:g' -e 's:metal/:metal-:g' -e 's:distributed/:distributed-:g' -e 's:types/:types-:' -e 's:io/:io-:' -e 's:common/:common-:' -e 's:cpu/:cpu-:' -e 's:#include "mlx/:#include <Cmlx/mlx-:g' -e 's:#include ":#include <Cmlx/mlx-:g' -e 's:\.h":.h>:g' -e 's:Metal/Metal.hpp:Cmlx/Metal.hpp:g' > $d
 # This header is regenerated wholesale above, so re-attach the hand-maintained
 # C-mode MLX_API fallback: `mlx-api.h` defines MLX_API only under
 # __cplusplus, but the extern-C declarations in this header are also parsed by
@@ -110,16 +110,19 @@ for x in \
     primitives.h \
     backend/metal/device.h \
     backend/metal/resident.h \
-    backend/common/metal_kernel.h \
+    backend/common/custom_kernel.h \
     backend/common/utils.h \
     backend/cpu/encoder.h \
+    backend/common/process_allocation_cap.h \
+    config.h \
+    small_unordered_set.h \
     backend/gpu/eval.h
 do
     # guard the contents for non c++ callers
     h=mlx-`echo $x | tr / -`
     d=Source/Cmlx/include-framework/$h
     echo "#ifdef __cplusplus" > $d
-    cat Source/Cmlx/mlx/mlx/$x | sed -e 's:backend/:backend-:g' -e 's:cuda/:cuda-:g' -e 's:gpu/:gpu-:g' -e 's:metal/:metal-:g' -e 's:distributed/:distributed-:g' -e 's:types/:types-:' -e 's:io/:io-:' -e 's:common/:common-:' -e 's:cpu/:cpu-:' -e 's:#include "mlx/:#include <Cmlx/mlx-:g' -e 's:#include ":#include <Cmlx/mlx-:g' -e 's:.h":.h>:g' -e 's:Metal/Metal.hpp:Cmlx/Metal.hpp:g' >> $d
+    cat Source/Cmlx/mlx/mlx/$x | sed -e 's:backend/:backend-:g' -e 's:cuda/:cuda-:g' -e 's:gpu/:gpu-:g' -e 's:metal/:metal-:g' -e 's:distributed/:distributed-:g' -e 's:types/:types-:' -e 's:io/:io-:' -e 's:common/:common-:' -e 's:cpu/:cpu-:' -e 's:#include "mlx/:#include <Cmlx/mlx-:g' -e 's:#include ":#include <Cmlx/mlx-:g' -e 's:\.h":.h>:g' -e 's:Metal/Metal.hpp:Cmlx/Metal.hpp:g' >> $d
     echo "#endif" >> $d
 
     # add to Cmlx

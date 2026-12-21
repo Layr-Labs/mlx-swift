@@ -43,8 +43,11 @@
 #include <Cmlx/mlx-primitives.h>
 #include <Cmlx/mlx-backend-metal-device.h>
 #include <Cmlx/mlx-backend-metal-resident.h>
-#include <Cmlx/mlx-backend-common-metal_kernel.h>
+#include <Cmlx/mlx-backend-common-custom_kernel.h>
 #include <Cmlx/mlx-backend-common-utils.h>
 #include <Cmlx/mlx-backend-cpu-encoder.h>
+#include <Cmlx/mlx-backend-common-process_allocation_cap.h>
+#include <Cmlx/mlx-config.h>
+#include <Cmlx/mlx-small_unordered_set.h>
 #include <Cmlx/mlx-backend-gpu-eval.h>
 #include <Cmlx/Metal.hpp>

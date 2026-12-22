@@ -399,6 +399,84 @@ extension GPU {
 }
 
 extension GPU {
+    /// The error of ``warmKernels(_:threads:)`` and ``recordKernels(to:)``.
+    public struct KernelWarmupError: Error, CustomStringConvertible, Sendable {
+        public let description: String
+    }
+
+    /// What a kernel warm-up did, from ``warmKernels(_:threads:)`` to ``finishKernelWarmup()``.
+    public struct KernelWarmupStatistics: Sendable, Equatable {
+        /// Entries of the list.
+        public let libraries: Int
+        public let pipelines: Int
+        /// Entries that MLX asked for and got.
+        public let librariesUsed: Int
+        public let pipelinesUsed: Int
+        /// Compiles that MLX asked for and had to do itself.
+        public let librariesMissed: Int
+        public let pipelinesMissed: Int
+        /// From the start to the last finished compile.
+        public let compileSeconds: Double
+        /// How long MLX waited for compiles that were still running.
+        public let waitSeconds: Double
+    }
+
+    /// Compiles the kernels of `list`, a file of ``recordKernels(to:)``, on background threads
+    /// before MLX needs them. MLX uses a compiled kernel only for a request with exactly the same
+    /// source and compile options and compiles every other request as usual, so an old list costs
+    /// time but cannot change a kernel. `threads` nil selects the number of compiles that Metal
+    /// runs at once.
+    ///
+    /// Opens the GPU device: call it after ``setDefaultLibrary(_:)``. Throws when `list` is not a
+    /// recording or a warm-up is active.
+    public static func warmKernels(_ list: Data, threads: Int? = nil) throws {
+        try kernelCall { error, size in
+            list.withUnsafeBytes {
+                mlx_metal_warm_kernels(
+                    $0.baseAddress, $0.count, Int32(clamping: threads ?? 0), error, size)
+            }
+        }
+    }
+
+    /// Returns when the warm-up has compiled its whole list, or at once when none is active. For a
+    /// caller that measures the time of kernels, which running compiles would disturb.
+    public static func waitForKernelWarmup() {
+        _ = mlx_metal_wait_for_kernel_warmup()
+    }
+
+    /// Starts no more compiles and frees the ones that MLX did not ask for. Returns nil when no
+    /// warm-up is active.
+    @discardableResult
+    public static func finishKernelWarmup() -> KernelWarmupStatistics? {
+        var value = mlx_metal_kernel_warmup_stats()
+        guard mlx_metal_finish_kernel_warmup(&value) == 0 else { return nil }
+        return KernelWarmupStatistics(
+            libraries: Int(value.libraries), pipelines: Int(value.pipelines),
+            librariesUsed: Int(value.libraries_used), pipelinesUsed: Int(value.pipelines_used),
+            librariesMissed: Int(value.libraries_missed),
+            pipelinesMissed: Int(value.pipelines_missed),
+            compileSeconds: value.compile_seconds, waitSeconds: value.wait_seconds)
+    }
+
+    /// Writes every kernel that MLX compiles from now on to a new file, one JSON object per line
+    /// with its source, start and duration. Nil stops the recording. Opens the GPU device.
+    public static func recordKernels(to file: URL?) throws {
+        try kernelCall { mlx_metal_record_kernels(file?.path, $0, $1) }
+    }
+
+    private static func kernelCall(
+        _ body: (UnsafeMutablePointer<CChar>?, Int) -> Int32
+    ) throws {
+        var error = [CChar](repeating: 0, count: 1024)
+        let rc = error.withUnsafeMutableBufferPointer { body($0.baseAddress, $0.count) }
+        if rc != 0 {
+            throw KernelWarmupError(
+                description: error.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
+        }
+    }
+}
+
+extension GPU {
     /// Metal command-buffer commit limits: a buffer is committed once it holds
     /// more than `operations` operations or more than `megabytes` of distinct
     /// inputs and outputs (weights included). Zero or a negative value selects

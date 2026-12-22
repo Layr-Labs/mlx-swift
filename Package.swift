@@ -52,6 +52,7 @@ let noMetalCmlxExcludes = [
     "mlx/mlx/backend/metal/hadamard.cpp",
     "mlx/mlx/backend/metal/indexing.cpp",
     "mlx/mlx/backend/metal/jit_kernels.cpp",
+    "mlx/mlx/backend/metal/kernel_warmer.cpp",
     "mlx/mlx/backend/metal/logsumexp.cpp",
     "mlx/mlx/backend/metal/matmul.cpp",
     "mlx/mlx/backend/metal/metal.cpp",

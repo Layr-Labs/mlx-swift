@@ -47,6 +47,17 @@ public enum WeightFileSources {
     }
 }
 
+/// How many arrays MLX reads from files at a time.
+public enum ArrayReaders {
+    /// Reads the arrays evaluated from now on 16 at a time, or 4 at a time (`false`, the
+    /// default). More loads a model faster whose ``WeightFileSource`` checks what it reads,
+    /// and takes the cores for it from everything else that runs. Every array is read by one
+    /// `read(into:at:)` either way, and an error it throws fails the evaluation either way.
+    public static func setMany(_ many: Bool) {
+        mlx_io_set_many_readers(many ? 1 : 0)
+    }
+}
+
 /// Reads a ``WeightFileSource`` for `mlx_io_reader`, reporting progress like a file.
 final class WeightFileSourceIOState {
     private let source: any WeightFileSource

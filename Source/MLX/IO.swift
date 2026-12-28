@@ -234,6 +234,12 @@ public func loadArrays(url: URL, stream: StreamOrDevice = .cpu) throws -> [Strin
 
     switch url.pathExtension {
     case "safetensors":
+        if let source = try WeightFileSources.source(for: url) {
+            return try loadSafetensors(
+                source: source, url: url, stream: stream,
+                progressHandler: LoadProgressHandler.current
+            ).0
+        }
         if let progressHandler = LoadProgressHandler.current {
             return try loadArrays(url: url, stream: stream, progressHandler: progressHandler)
         }
@@ -293,6 +299,11 @@ public func loadArraysAndMetadata(url: URL, stream: StreamOrDevice = .cpu) throw
 
     switch url.pathExtension {
     case "safetensors":
+        if let source = try WeightFileSources.source(for: url) {
+            return try loadSafetensors(
+                source: source, url: url, stream: stream,
+                progressHandler: LoadProgressHandler.current)
+        }
         if let progressHandler = LoadProgressHandler.current {
             return try loadArraysAndMetadata(
                 url: url, stream: stream, progressHandler: progressHandler)
@@ -336,6 +347,10 @@ public func loadArraysAndMetadata(
 
     switch url.pathExtension {
     case "safetensors":
+        if let source = try WeightFileSources.source(for: url) {
+            return try loadSafetensors(
+                source: source, url: url, stream: stream, progressHandler: progressHandler)
+        }
         var r0 = mlx_map_string_to_array_new()
         var r1 = mlx_map_string_to_string_new()
         defer { mlx_map_string_to_array_free(r0) }

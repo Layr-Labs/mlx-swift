@@ -4,3 +4,6 @@
 #include "mlx/c/fast.h"
 #include "mlx/command_buffer_limits.h"
 #include "mlx/gemma4_expert_qmm.h"
+#include "mlx/kernel_warmup.h"
+#include "mlx/metallib_data.h"
+#include "mlx/read_concurrency.h"

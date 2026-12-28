@@ -4,6 +4,7 @@
   "isolated": {
     "classes": [
       "MLXTests.ProcessAllocationCapTests",
+      "MLXTests.MetallibDataFreshProcessTests",
       "MLXTests.DistributedRingTests",
       "MLXTests.DistributedNNRingTests"
     ],

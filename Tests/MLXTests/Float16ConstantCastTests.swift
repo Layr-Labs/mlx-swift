@@ -80,9 +80,9 @@ final class Float16ConstantCastTests: XCTestCase {
         }
     }
 
-    private func layer(bits: Int = 2, group: Int = 128, block: Int = 1024)
-        throws -> HadamardQuantizedLinear
-    {
+    private func layer(
+        bits: Int = 2, group: Int = 128, block: Int = 1024, independentRows: Bool = false
+    ) throws -> HadamardQuantizedLinear {
         let width = 1024
         let transform = try SignedBlockHadamard(
             blockSize: block,
@@ -96,17 +96,23 @@ final class Float16ConstantCastTests: XCTestCase {
         return try HadamardQuantizedLinear(
             weight: packed, bias: bias, scales: scales,
             biases: offsets, groupSize: group, bits: bits, transform: transform,
-            gdnLayout: HadamardGDNLayout(width: width, keyHeads: 2, valueHeads: 4))
+            gdnLayout: HadamardGDNLayout(width: width, keyHeads: 2, valueHeads: 4),
+            independentRows: independentRows)
     }
 
     private func reference(_ layer: HadamardQuantizedLinear, _ x: MLXArray) -> MLXArray {
         let transformed = layer.transform(layer.gdnLayout.map { $0(x) } ?? x)
+        let rows = x.size / layer.transform.width
+        let perRow =
+            layer.independentRows || rows < HadamardQuantizedLinear.minimumBatchedRows
         let eligible =
-            x.dtype == .float32 && x.ndim >= 2 && x.size / layer.transform.width > 1
+            perRow && x.dtype == .float32 && x.ndim >= 2 && rows > 1
             && layer.bits == 2 && layer.groupSize == 128 && layer.transform.blockSize == 1024
             && layer.scales.dtype == .float16
         // Cache reuse must preserve the selected arithmetic contract. Bonsai
-        // FP32 multi-row calls now have the original singleton packed oracle.
+        // FP32 multi-row calls with `independentRows`, and single-Mac calls
+        // below the batching threshold, have the original singleton packed
+        // oracle; larger single-Mac calls, one batched packed matmul.
         let flat = transformed.reshaped([-1, layer.transform.width])
         var output =
             eligible
@@ -125,6 +131,12 @@ final class Float16ConstantCastTests: XCTestCase {
     }
 
     func testPackedLayerExactRepeatedCallsParameterTreeAndMutation() throws {
+        for independentRows in [false, true] {
+            try checkPackedLayerExactRepeatedCalls(independentRows: independentRows)
+        }
+    }
+
+    private func checkPackedLayerExactRepeatedCalls(independentRows: Bool) throws {
         final class Parent: Module {
             let child: HadamardQuantizedLinear
             init(_ child: HadamardQuantizedLinear) {
@@ -132,7 +144,7 @@ final class Float16ConstantCastTests: XCTestCase {
                 super.init()
             }
         }
-        let layer = try layer()
+        let layer = try layer(independentRows: independentRows)
         let override = ProcessInfo.processInfo.environment["DARKBLOOM_BONSAI_F16_CONSTANT_CACHE"]
         XCTAssertEqual(layer.permitsFloat16ConstantReuse, override == nil || override == "1")
         let names = layer.parameters().flattened().map(\.0).sorted()
@@ -152,9 +164,10 @@ final class Float16ConstantCastTests: XCTestCase {
             }
         }
         XCTAssertEqual(layer.parameters().flattened().map(\.0).sorted(), names)
-        // One row takes the singleton FP16-reuse path; three rows take the
-        // independent-rows path. Each mutation must invalidate both.
-        let inputs = [1, 3].map { MLXArray.ones([$0, 1024], dtype: .float32) }
+        // One row takes the singleton FP16-reuse path and two rows the
+        // per-row path; sixteen rows take the batched path, or the per-row
+        // path with `independentRows`. Each mutation must invalidate all.
+        let inputs = [1, 2, 16].map { MLXArray.ones([$0, 1024], dtype: .float32) }
         Parent(layer).update(
             parameters: ModuleParameters.unflattened([
                 ("child.scales", (layer.scales * 2).asType(.float16)),
@@ -177,32 +190,64 @@ final class Float16ConstantCastTests: XCTestCase {
         XCTAssertTrue(layer.trainableParameters().flattened().isEmpty)
     }
 
+    /// The single-Mac switch itself, whatever bytes this machine's kernels give
+    /// the two paths: two rows take the per-row path and three rows batch, for
+    /// decode-shaped, prompt-shaped and flat calls; `independentRows` takes the
+    /// per-row path at any row count.
+    func testSingleMacPerRowPathSwitchesBetweenTwoAndThreeRows() throws {
+        let single = try layer()
+        let pair = try layer(independentRows: true)
+        let shapes = { (rows: Int) in [[rows, 1, 1024], [1, rows, 1024], [rows, 1024]] }
+        for shape in shapes(2) {
+            let x = MLXArray.zeros(shape, dtype: .float32)
+            XCTAssertTrue(single.takesPerRowPath(x), "\(shape)")
+            XCTAssertTrue(pair.takesPerRowPath(x), "\(shape)")
+        }
+        for shape in shapes(3) + shapes(12) + [[1, 512, 1024]] {
+            let x = MLXArray.zeros(shape, dtype: .float32)
+            XCTAssertFalse(single.takesPerRowPath(x), "\(shape)")
+            XCTAssertTrue(pair.takesPerRowPath(x), "\(shape)")
+        }
+    }
+
     func testPackedCompileStateReplacementAndIneligibleShapes() throws {
-        let layer = try layer()
-        // One row takes the singleton FP16-reuse path; three rows take the
-        // independent-rows path.
+        for independentRows in [false, true] {
+            try checkPackedCompileStateReplacement(independentRows: independentRows)
+        }
+    }
+
+    private func checkPackedCompileStateReplacement(independentRows: Bool) throws {
+        let layer = try layer(independentRows: independentRows)
+        // One row takes the singleton FP16-reuse path and two rows the
+        // per-row path; sixteen rows take the batched path, or the per-row
+        // path with `independentRows`.
         let singleton = MLXArray.ones([1, 1024], dtype: .float32)
-        let input = MLXArray.ones([3, 1024], dtype: .float32)
-        eval(layer(singleton), layer(input))
+        let input = MLXArray.ones([2, 1024], dtype: .float32)
+        let wide = MLXArray.ones([16, 1024], dtype: .float32)
+        eval(layer(singleton), layer(input), layer(wide))
         let compiled = compile(inputs: [layer]) { (x: MLXArray) in layer(x) }
         for multiplier in [Float(1), 2] {
             layer.update(
                 parameters: ModuleParameters.unflattened([
                     ("scales", (layer.scales * multiplier).asType(.float16))
                 ]))
-            for x in [singleton, input] {
+            for x in [singleton, input, wide] {
                 XCTAssertEqual(
                     compiled(x).asData(access: .copy).data,
                     reference(layer, x).asData(access: .copy).data)
             }
         }
         for other in [
-            try self.layer(bits: 4), try self.layer(group: 64), try self.layer(block: 128),
+            try self.layer(bits: 4, independentRows: independentRows),
+            try self.layer(group: 64, independentRows: independentRows),
+            try self.layer(block: 128, independentRows: independentRows),
         ] {
             XCTAssertFalse(other.permitsFloat16ConstantReuse)
-            XCTAssertEqual(
-                other(input).asData(access: .copy).data,
-                reference(other, input).asData(access: .copy).data)
+            for x in [input, wide] {
+                XCTAssertEqual(
+                    other(x).asData(access: .copy).data,
+                    reference(other, x).asData(access: .copy).data)
+            }
         }
     }
 }

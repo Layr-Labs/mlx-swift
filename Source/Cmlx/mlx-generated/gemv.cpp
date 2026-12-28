@@ -1258,6 +1258,51 @@ struct ConditionalType<true, T, U> {
 };
 
 ///////////////////////////////////////////////////////////////////////////////
+// Threadgroup memory clearing
+///////////////////////////////////////////////////////////////////////////////
+
+// Zeroes all bytes of a threadgroup array, padding included. The array must be
+// declared alignas(16). Volatile stores keep the compiler from removing the
+// stores, which no thread reads.
+template <typename T, int N>
+METAL_FUNC void clear_threadgroup_array(
+    threadgroup T (&array)[N],
+    const uint thread_index,
+    const uint thread_count) {
+  constexpr uint n_bytes = sizeof(array);
+  constexpr uint n_vectors = n_bytes / 16;
+  constexpr uint n_tail_bytes = n_bytes % 16;
+  auto vectors = reinterpret_cast<volatile threadgroup uint4*>(&array);
+  for (uint i = thread_index; i < n_vectors; i += thread_count) {
+    vectors[i] = uint4(0);
+  }
+  if (n_tail_bytes != 0) {
+    auto tail =
+        reinterpret_cast<volatile threadgroup uchar*>(&array) + n_vectors * 16;
+    for (uint i = thread_index; i < n_tail_bytes; i += thread_count) {
+      tail[i] = 0;
+    }
+  }
+}
+
+// Clears threadgroup arrays before the threadgroup exits, so that no data
+// stays in threadgroup memory after the kernel. Call it once, after the last
+// use of the arrays, from control flow that all threads of the threadgroup
+// reach. thread_index is thread_index_in_threadgroup and thread_count is the
+// number of threads in the threadgroup.
+template <typename... Arrays>
+METAL_FUNC void clear_threadgroup_memory(
+    const uint thread_index,
+    const uint thread_count,
+    threadgroup Arrays&... arrays) {
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const int cleared[] = {
+      0, (clear_threadgroup_array(arrays, thread_index, thread_count), 0)...};
+  (void)cleared;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Type casting utils
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -1521,58 +1566,59 @@ struct GEMVKernel {
     // Block position
     int out_row = tid.x * blockM + bm;
 
-    // Exit simdgroup if rows out of bound
-    if (out_row >= out_vec_size)
-      return;
-
-    // Adjust tail simdgroup to ensure in bound reads
-    out_row = out_row + TM <= out_vec_size ? out_row : out_vec_size - TM;
-
-    // Advance matrix
-    mat += size_t(out_row) * matrix_ld;
-
     constexpr const uniform<int> loop_stride = make_uniform(blockN);
     const uniform<int> in_size = make_uniform(in_vec_size);
     const uniform<int> n_iter = in_size / loop_stride;
     const uniform<int> last_iter = loop_stride * n_iter;
     const uniform<int> leftover = in_size - last_iter;
 
-    // Loop over in_vec in blocks of blockN
-    for (int i = 0; i < n_iter; ++i) {
-      load_unsafe<AccT>(in_vec, v_coeff, bn);
+    // Rows out of bound read nothing, but stay for the threadgroup reduction
+    // so that all simdgroups reach the same barriers
+    const bool in_range = out_row < out_vec_size;
+    if (in_range) {
+      // Adjust tail simdgroup to ensure in bound reads
+      out_row = out_row + TM <= out_vec_size ? out_row : out_vec_size - TM;
 
-      // Per thread work loop
-      int mat_offset = 0;
-      MLX_MTL_PRAGMA_UNROLL
-      for (int tm = 0; tm < TM; tm++) {
-        // Load for the row
-        load_unsafe(mat, inter, mat_offset + bn);
+      // Advance matrix
+      mat += size_t(out_row) * matrix_ld;
 
-        // Accumulate results
+      // Loop over in_vec in blocks of blockN
+      for (int i = 0; i < n_iter; ++i) {
+        load_unsafe<AccT>(in_vec, v_coeff, bn);
+
+        // Per thread work loop
+        int mat_offset = 0;
         MLX_MTL_PRAGMA_UNROLL
-        for (int tn = 0; tn < TN; tn++) {
-          result[tm] += inter[tn] * v_coeff[tn];
+        for (int tm = 0; tm < TM; tm++) {
+          // Load for the row
+          load_unsafe(mat, inter, mat_offset + bn);
+
+          // Accumulate results
+          MLX_MTL_PRAGMA_UNROLL
+          for (int tn = 0; tn < TN; tn++) {
+            result[tm] += inter[tn] * v_coeff[tn];
+          }
+
+          mat_offset += matrix_ld;
         }
 
-        mat_offset += matrix_ld;
+        bn += blockN;
       }
 
-      bn += blockN;
-    }
+      if (leftover > 0) {
+        load_safe<AccT>(in_vec, v_coeff, bn, in_size);
 
-    if (leftover > 0) {
-      load_safe<AccT>(in_vec, v_coeff, bn, in_size);
-
-      // Per thread work loop
-      MLX_MTL_PRAGMA_UNROLL
-      for (int tm = 0; tm < TM; tm++) {
-        // Load for the row
-        load_safe(&mat[tm * matrix_ld], inter, bn, in_size);
-
-        // Accumulate results
+        // Per thread work loop
         MLX_MTL_PRAGMA_UNROLL
-        for (int tn = 0; tn < TN; tn++) {
-          result[tm] += inter[tn] * v_coeff[tn];
+        for (int tm = 0; tm < TM; tm++) {
+          // Load for the row
+          load_safe(&mat[tm * matrix_ld], inter, bn, in_size);
+
+          // Accumulate results
+          MLX_MTL_PRAGMA_UNROLL
+          for (int tn = 0; tn < TN; tn++) {
+            result[tm] += inter[tn] * v_coeff[tn];
+          }
         }
       }
     }
@@ -1610,7 +1656,7 @@ struct GEMVKernel {
     }
 
     // Write outputs
-    if (simdN == 0 && thrN == 0) {
+    if (in_range && simdN == 0 && thrN == 0) {
       MLX_MTL_PRAGMA_UNROLL
       for (int tm = 0; tm < TM; tm++) {
         if (kDoAxpby) {
@@ -1718,16 +1764,20 @@ struct GEMVTKernel {
     const uniform<int> last_iter = loop_stride * n_iter;
     const uniform<int> leftover = in_size - last_iter;
 
-    // Edgecase handling
-    if (out_col < out_vec_size) {
+    // Edgecase handling. Columns out of bound read nothing, but reach the
+    // same barriers as the other simdgroups.
+    const bool in_range = out_col < out_vec_size;
+    if (in_range) {
       out_col = out_col + TN < out_vec_size ? out_col : out_vec_size - TN;
+    }
 
-      // Per thread accumulation main loop
-      for (int i = 0; i < n_iter; ++i) {
-        // Adding a threadgroup_barrier improves performance slightly
-        // This is possibly it may help exploit cache better
-        threadgroup_barrier(mem_flags::mem_none);
+    // Per thread accumulation main loop
+    for (int i = 0; i < n_iter; ++i) {
+      // Adding a threadgroup_barrier improves performance slightly
+      // This is possibly it may help exploit cache better
+      threadgroup_barrier(mem_flags::mem_none);
 
+      if (in_range) {
         MLX_MTL_PRAGMA_UNROLL
         for (int tm = 0; tm < TM; tm++) {
           v_coeff[tm] = static_cast<AccT>(in_vec[bm + tm]);
@@ -1743,10 +1793,12 @@ struct GEMVTKernel {
             result[tn] += vc * inter[tn];
           }
         }
-
-        bm += blockM;
       }
 
+      bm += blockM;
+    }
+
+    if (in_range) {
       if (leftover > 0) {
         for (int tm = 0; tm < TM && bm + tm < in_vec_size; tm++) {
           v_coeff[tm] = static_cast<AccT>(in_vec[bm + tm]);
@@ -1797,7 +1849,7 @@ struct GEMVTKernel {
     }
 
     // Threadgroup accumulation and writing out results
-    if (cm == 0 && out_col < out_vec_size) {
+    if (in_range && cm == 0) {
       MLX_MTL_PRAGMA_UNROLL
       for (int j = 0; j < TN; j++) {
         if (kDoAxpby) {
@@ -1845,9 +1897,11 @@ template <
     uint3 tid [[threadgroup_position_in_grid]],
     uint3 lid [[thread_position_in_threadgroup]],
     uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
+    uint simd_lid [[thread_index_in_simdgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using gemv_kernel = GEMVKernel<T, BM, BN, SM, SN, TM, TN, kDoAxpby>;
-  threadgroup typename gemv_kernel::acc_type tgp_memory
+  alignas(16) threadgroup typename gemv_kernel::acc_type tgp_memory
       [gemv_kernel::tgp_mem_size == 0 ? 1 : gemv_kernel::tgp_mem_size];
 
   // Update batch offsets
@@ -1886,6 +1940,9 @@ template <
       lid,
       simd_gid,
       simd_lid);
+  if constexpr (gemv_kernel::needs_tgp_reduction) {
+    clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, tgp_memory);
+  }
 }
 
 template <
@@ -1920,9 +1977,11 @@ template <
     uint3 tid [[threadgroup_position_in_grid]],
     uint3 lid [[thread_position_in_threadgroup]],
     uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
+    uint simd_lid [[thread_index_in_simdgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using gemv_kernel = GEMVKernel<T, BM, BN, SM, SN, TM, TN, false>;
-  threadgroup typename gemv_kernel::acc_type tgp_memory
+  alignas(16) threadgroup typename gemv_kernel::acc_type tgp_memory
       [gemv_kernel::tgp_mem_size == 0 ? 1 : gemv_kernel::tgp_mem_size];
 
   uint32_t indx_vec;
@@ -1976,6 +2035,9 @@ template <
       lid,
       simd_gid,
       simd_lid);
+  if constexpr (gemv_kernel::needs_tgp_reduction) {
+    clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, tgp_memory);
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2011,9 +2073,11 @@ template <
     uint3 tid [[threadgroup_position_in_grid]],
     uint3 lid [[thread_position_in_threadgroup]],
     uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
+    uint simd_lid [[thread_index_in_simdgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using gemv_kernel = GEMVTKernel<T, BM, BN, SM, SN, TM, TN, kDoAxpby>;
-  threadgroup typename gemv_kernel::acc_type tgp_memory
+  alignas(16) threadgroup typename gemv_kernel::acc_type tgp_memory
       [gemv_kernel::tgp_mem_size == 0 ? 1 : gemv_kernel::tgp_mem_size];
 
   // Update batch offsets
@@ -2052,6 +2116,9 @@ template <
       lid,
       simd_gid,
       simd_lid);
+  if constexpr (gemv_kernel::needs_tgp_reduction) {
+    clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, tgp_memory);
+  }
 }
 
 template <
@@ -2086,9 +2153,11 @@ template <
     uint3 tid [[threadgroup_position_in_grid]],
     uint3 lid [[thread_position_in_threadgroup]],
     uint simd_gid [[simdgroup_index_in_threadgroup]],
-    uint simd_lid [[thread_index_in_simdgroup]]) {
+    uint simd_lid [[thread_index_in_simdgroup]],
+    uint lidx [[thread_index_in_threadgroup]],
+    uint3 lsize [[threads_per_threadgroup]]) {
   using gemv_kernel = GEMVTKernel<T, BM, BN, SM, SN, TM, TN, false>;
-  threadgroup typename gemv_kernel::acc_type tgp_memory
+  alignas(16) threadgroup typename gemv_kernel::acc_type tgp_memory
       [gemv_kernel::tgp_mem_size == 0 ? 1 : gemv_kernel::tgp_mem_size];
 
   uint32_t indx_vec;
@@ -2142,6 +2211,9 @@ template <
       lid,
       simd_gid,
       simd_lid);
+  if constexpr (gemv_kernel::needs_tgp_reduction) {
+    clear_threadgroup_memory(lidx, lsize.x * lsize.y * lsize.z, tgp_memory);
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
